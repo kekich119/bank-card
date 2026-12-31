@@ -1,68 +1,145 @@
-# Документация по проекту
+# Bank Cards REST API
 
-### Технологии и стек
+REST-приложение на Spring Boot для управления банковскими картами: регистрация и вход с JWT в cookie, выпуск карт, переводы между картами, роли `ADMIN`/`USER`, маскирование номеров и ежедневная деактивация просроченных карт.
 
-[![Java](https://img.shields.io/badge/Java-ED8B00?style=for-the-badge&logo=java&logoColor=white)](https://www.java.com/)
-[![Spring Boot](https://img.shields.io/badge/Spring%20Boot-6DB33F?style=for-the-badge&logo=spring&logoColor=white)](https://spring.io/projects/spring-boot)
-[![Spring Security](https://img.shields.io/badge/Spring%20Security-6DB33F?style=for-the-badge&logo=spring&logoColor=white)](https://spring.io/projects/spring-security)
-[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-316192?style=for-the-badge&logo=postgresql&logoColor=white)](https://www.postgresql.org/)
-[![Liquibase](https://img.shields.io/badge/Liquibase-0F4B8B?style=for-the-badge&logo=liquibase&logoColor=white)](https://www.liquibase.org/)
-[![JUnit](https://img.shields.io/badge/JUnit-25A162?style=for-the-badge&logo=junit5&logoColor=white)](https://junit.org/)
-[![Docker](https://img.shields.io/badge/Docker-2496ED?style=for-the-badge&logo=docker&logoColor=white)](https://www.docker.com/)
+## О проекте
 
-## Установка
+Учебный backend банка:
 
-1. Клонирование репозитория
+- аутентификация через `POST /auth/signIn` — JWT (HS256, `jjwt`) кладётся в cookie `JWT` и проверяется фильтром `TokenFilter` на каждом запросе;
+- роли хранятся в `users.role_id`: `BANNED = 0`, `USER = 1`, `ADMIN = 2` (enum `RoleType`), при регистрации выдаётся `USER`;
+- карты: генерация номера вида `1189 XXXX XXXX NNNN`, срок действия 2 года, статусы `ACTIVE` / `DEACTIVATED`; раз в день планировщик переводит просроченные карты в `DEACTIVATED`;
+- переводы между картами с проверкой владельца и достаточности баланса;
+- схема БД создаётся Liquibase-миграциями из `src/main/resources/db/changelog`;
+- OpenAPI/Swagger UI через `springdoc`.
 
-       git clone https://github.com/kekich119/bank-card
+Диаграмма классов: [`uml-bank-card.png`](uml-bank-card.png) (исходник — [`uml-bank-card.puml`](uml-bank-card.puml), также есть [`uml-bank-card.svg`](uml-bank-card.svg)).
 
-2. Переход в директорию
+## Стек
 
-       cd bank-card
+| Технология | Версия / примечание |
+| --- | --- |
+| Java | 21 (`java.version` в `pom.xml`) |
+| Spring Boot | 3.5.7 |
+| Spring Web, Data JPA, Security, Validation, Mail | стартеры Spring Boot |
+| PostgreSQL | драйвер `org.postgresql:postgresql` (runtime) |
+| Liquibase | 5.0.1 |
+| JWT | `io.jsonwebtoken` jjwt-api / jjwt-impl / jjwt-jackson 0.13.0 |
+| OpenAPI | `springdoc-openapi-starter-webmvc-ui` 2.8.14 |
+| Lombok | `org.projectlombok:lombok` |
+| Тесты | `spring-boot-starter-test` (JUnit 5, Mockito, AssertJ), `spring-restdocs-mockmvc` |
+| Сборка | Maven Wrapper (`mvnw` / `mvnw.cmd`), Maven 3.9.16 |
+| Инфраструктура | Docker Compose (`docker-compose.yml`, `alt-docker-compose.yml`) |
 
-3. Создание исполняемого файла
+## Структура
 
-       mvn package
+```
+src/main/java/com/example/bankcards
+├── BankRestMainApplication.java
+├── config/
+│   ├── SecurityConfig.java        # stateless-цепочка, CORS для localhost:3000, TokenFilter перед UsernamePasswordAuthenticationFilter
+│   ├── OpenApiConfig.java         # заголовок "Bank Cards API"
+│   └── SchedulerConfig.java       # @EnableScheduling (отключается свойством scheduler.enabled=false)
+├── controller/
+│   ├── SecurityController.java    # /auth: signUp, signIn (выдаёт JWT-cookie)
+│   ├── CardController.java        # /api/card: выпуск карты
+│   ├── UserController.java        # /user: карты пользователя, переводы
+│   └── AdminController.java       # /admin: пользователи, все карты, удаление карты
+├── service/
+│   ├── UserService.java           # UserDetailsService, роли, карты по email
+│   └── CardService.java           # генерация номера, маскирование, перевод, удаление
+├── repository/                    # UserRepository, CardRepository (Spring Data JPA)
+├── entity/                        # User, Card, Role
+├── dto/                           # SignUp, SignIn, DeleteCardDto, SendMoneyDto, CardResponseDto, UserViewDto
+├── security/
+│   ├── JWT.java                   # генерация и разбор токена, извлечение cookie JWT
+│   ├── TokenFilter.java           # OncePerRequestFilter: cookie -> SecurityContext
+│   └── UserDetailsImpl.java
+└── util/
+    ├── RoleType.java              # BANNED(0), USER(1), ADMIN(2), fromCode(...)
+    ├── ConstStatus.java           # ACTIVE, INACTIVE, DELETED, BLOCKED
+    └── SchedulerCard.java         # @Scheduled(cron = "@daily"): просроченные карты -> DEACTIVATED
 
-4. Поднятие базы данных
+src/main/resources/
+├── application.yml
+└── db/changelog/                  # db.changelog-master.yaml + changeset/ и migration/
 
-       docker-compose up
+docs/                              # статический Swagger UI для GitHub Pages
+```
 
-если что-то идёт не так, то воспользуйтесь
+## Запуск локально
 
-    alt-docker-compos.yml
+Требования: JDK 21+ (сборка проверена на JDK 21), Docker (для PostgreSQL), Git.
 
-5. Переход в директорию в jar файлом
+1. Клонировать репозиторий:
 
-       cd target
+   ```powershell
+   git clone https://github.com/kekich119/bank-card
+   cd bank-card
+   ```
 
-6. Запуск проекта
+2. Поднять PostgreSQL:
 
-       java -jar bank_rest-main-0.0.1-SNAPSHOT.jar
+   ```powershell
+   docker compose up -d
+   ```
 
-## Структура проекта
+   Создаётся база `bank_db` (пользователь `kekich`, пароль `12345`, порт `5432`) — те же значения, что в `src/main/resources/application.yml`. Если `docker-compose.yml` не запускается, есть `alt-docker-compose.yml` (аналогичное содержимое с именованным volume).
 
-![Структура](https://www.plantuml.com/plantuml/dsvg/pLXDSnif4xxhLqpLUv7BoPpUeok9FfHT9RQSifJaiBK7DBHaOWPcWR6Zqig_VMa6ZnWnaiQfsggzID0q3JnqFztC1ss8CcNEUo3AFCbadi9FaXSSqYKH3nbHLAUbOJozanmMcmAIRUyoIOQ3sMmonjRN-UGE_mVZc-cizpPXmbWp5AmCcsim8zlhNzZ-rYvcMBPBQbih9NCtR5KlUhjUhvTnelMHVL0ZqpbRYwz5ihKhpOrYOfq8aiE-1pbXVDyjhBKdgIZQFcKQX65cauvinzdcqavcT6y8rMPblWIrbyad4NRnTANs42m99oB3ZLtBZF0nCP1G-pEWD99DVXPCGSSj8dRjMqGWq8XT7jIAP734a892QcQagivxLtUjsUVajZ1C2iAlSEnTicA2BcGntDmg2cgucT8nwAn_OJMlcJQ15hQqrKDG-jMMK0l5Rdou6NaCsyUnSKJdKJAQACZb8vpJei317DVQdVKmZuakfD0mDlA_wWuQibAXGopa0uYFZ1jGRg-VlY-I7qzc91KkzrM36eCXZEivg4UMGL96ejx_F7YoiZD53nA4ztytfa0T3kOE_Yf1cpUXoAFqfferkYTCd8_YJ0gZ9EUWqha_mwWM9Lk_vt2plhq_MrQTxOiFxeb0mb59qUnRZK5fxZ5kCe9EVKC4MLizqYQr_FHodecBjAltxnBjsAPVaSx5KPMfS2fJqOPE9qHMR1sWWLs7H7YtPjy-WT5bTPCQJ32t7xJn56U0Gx9-3NJzfcwr_rAv3ffwELZW9ecEPPMtUJdE6qcb6yRcibH8Q-toVlSCCXLX1a7ya3n_EMtWPHpdP4y1IdAOqlEPwj9PmSGvfNWJNW45CslDYNncnLmGAKtGxe7CNpYgrWw2vd6bKEGMm6cXE9WU3xdLOhdVMhUyxkgBUNOFjEIWwXoCZHSNHyL35_SJAEhrNyKxU5zTEQTz6n4RNTRfC4mUxn1yD8rotKAd5-74XlR7ahVnRmi9LU1R9W91RwI0JHjjpry6xQvUXHNk9SJgD2BaaTmGnd4rgvpNpIPQ9_1kezXC0QboUYiWdO8-E7wozH59SbaAqvRKFogPjyaN4bVhYDo0vao4q7K6eHtYLdYSyw2TRmoUqEES4mquHvdkva2r0zQJJxbhV3-vImCuP-oghpR_gqPGfvC3wkgyQO1G7QP1mLeskXwtO3nhTEtc7LCJIl6_Zpzr06AdYTs5r_VLwo7J1PLLmYLn9eSR_1LD5esko1dqotndvbwMJO9UIic1Y0H-sfawNhb-FlaK46kqKqfaQjTxrMi1xHnxBJZuF5ADBF9yvZZFUuon4GstBX4fdSHOno3lEbLaTKwgIxBTMQO9DX6N177UZok4peK_SabGnLYv0kDDSRQ21NEMFyC6dG3B7gjcUytQG80Y1bo1U537jPGLo8kLQZKGboUdDTn8TnAFR-Is034eM7qVbucJV9acMQcDp7qFRxX3pM7DQ3DtxxGGoS5eCVqssVUdiqF9U78zMKp6Uy7m-dRqsGfstMWjfFTj1zh2yKIJH-XZgn7XjQS7r-epPfMpK2aSOyAEvY3CDT7c__DDlfIytwcig2Hl_1yJfdcvxkNV-kfkInfd7kgruPpeXsYyMz9lv1oagpYXTmwsWEsdLYSExUwVei9W3x-A7IwnB1cdTP8QOH6HOLnUlRTKQa1GdVocY310CMubRhDAOBx7G1yy0-ha56OPfWTPXeNGJ8hgqmCzEdujiuTeU6Hd86iGhe-Qc0YovD2bJ1_QblKMSqEOZVI2Up9AjY5KxW5WuNrXcJ_-h0ptf5gdka3HIf4SBDuFAIM6f3yA4gQoJmK9uktgxxTlN_knh7Mf9rYcA_UYJMz51bz0UOBpRtYtKFVlEQrhr8fOHAPO0T7AQTBuMuzTC4sxbrZ_6dnnzV3hHmlFr3LSUnz0q3Bd_m00)
+3. Создать `src/main/resources/mail-secret.properties` (файл импортируется в `application.yml` и в репозиторий не входит), например:
 
-## Api
+   ```properties
+   MAIL_PASS=<пароль приложения для SMTP>
+   ```
 
-![Скрин api](api.png)
+   Отправка писем пока не подключена (код в `CardController` закомментирован), но импорт файла обязателен для старта; переменная `MAIL_PASS` используется в `spring.mail.password`.
 
-[![Swagger API](https://img.shields.io/badge/Swagger-API-blue?logo=swagger&style=for-the-badge)](https://kekich119.github.io/bank-card/)
+4. Запустить приложение:
 
-## Описание проекта
-Этот проект представляет из себя REST приложение банка.
-Его функции - создание и вход в аккаунт, обеспечение безопасности через JWT токен, создание карт, распределение на роли ADMIN и USER и многое другое что вы можете найти по api выше
+   ```powershell
+   .\mvnw.cmd spring-boot:run
+   ```
 
+   (Linux/macOS: `./mvnw spring-boot:run`). Приложение слушает порт `8080`.
 
-## Возможные улучшения
+5. Swagger UI: <http://localhost:8080/swagger-ui/index.html>, OpenAPI JSON: `http://localhost:8080/api-docs`. Статическая копия документации: <https://kekich119.github.io/bank-card/>.
 
-Добавление большей валидации и подтверждение почты по письму на email
+Сборка jar и запуск:
 
-## Масштабирование
+```powershell
+.\mvnw.cmd package
+java -jar target\bank_rest-main-0.0.1-SNAPSHOT.jar
+```
 
-Возможно расширение на микросервисы
+Настройки в `application.yml`: `bank_rest-main.app.secret` (ключ подписи JWT), `bank_rest-main.app.expirationMs` (`7200000`, время жизни токена и `Max-Age` cookie), `spring.datasource.*`, `server.port` (`8080`), `spring.config.import: mail-secret.properties`. Стандартные переменные окружения Spring Boot (`SPRING_DATASOURCE_URL`, `SPRING_DATASOURCE_USERNAME`, `SPRING_DATASOURCE_PASSWORD`) и `MAIL_PASS` позволяют переопределить значения без правки файла.
 
+## API
 
+JWT передаётся в cookie `JWT` (выставляется в `POST /auth/signIn`). Все эндпоинты, кроме `/auth/**` и Swagger UI, требуют аутентификации; `ADMIN`-эндпоинты дополнительно проверяют роль.
 
+| Метод | Путь | Доступ | Тело запроса | Ответ |
+| --- | --- | --- | --- | --- |
+| POST | `/auth/signUp` | все | `{"name", "email", "password"}` | `201` созданный пользователь (роль `USER`); `400` `"Email already exists"` |
+| POST | `/auth/signIn` | все | `{"username", "password"}` | `200` + cookie `JWT`; `401` при неверных данных |
+| POST | `/api/card/create` | USER | — (cookie `JWT`) | `201` `"your card has created"`; новая карта: номер `1189 XXXX XXXX NNNN`, статус `ACTIVE`, баланс `0`, срок 2 года |
+| GET | `/user/get/cards/hide` | USER | — | `200` список карт с маскированным номером `**** **** **** NNNN`; `404` `"You haven't cards"` |
+| GET | `/user/get/cards/full` | USER | — | `200` список карт с полными номерами |
+| POST | `/user/send-money` | USER | `{"amount", "cardNumberFrom", "cardNumberTo"}` | `200` `"success"`; `400` `"fail, you don't have enough money for translation"`; `403` `"You not the owner of the card"` |
+| GET | `/admin/get/all/users` | ADMIN | — | `200` список пользователей без паролей (`UserViewDto`), `403` для остальных |
+| GET | `/admin/get/all/cards` | ADMIN | — | `200` все карты, `403` для остальных |
+| POST | `/admin/manage/card/delete` | ADMIN | `{"cardNumber"}` | `200` `"success delete"`; `404` `"Incorrect card number"`; `403` для остальных |
 
+Скриншот Swagger UI из репозитория: [`api.png`](api.png).
+
+## Тесты
+
+```powershell
+.\mvnw.cmd test
+```
+
+43 теста (JUnit 5, Mockito, MockMvc standalone, AssertJ) — не требуют PostgreSQL, SMTP и Docker:
+
+- `SecurityControllerTest`, `UserControllerSendMoneyTest`, `AdminControllerTest`, `UserControllerTest` — контроллеры: регистрация/вход, cookie `JWT`, переводы, проверка ролей, маскирование номеров;
+- `JwtTest` — генерация и разбор токена, истёкший токен, чужая подпись, подмена подписи, чтение cookie;
+- `CardServiceTest`, `UserServiceTest` — бизнес-логика с моками репозиториев (генерация номеров, переводы, удаление, роли, `UserDetailsService`);
+- `SchedulerCardTest`, `RoleTypeTest`, `DtoValidationTest` — планировщик, роли, валидация DTO.
