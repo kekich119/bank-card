@@ -1,8 +1,0 @@
-databaseChangeLog:
-  - changeSet:
-      id: 1
-      author: kekich
-      changes:
-        - addUniqueConstraint:
-            tableName: users
-            columnNames: name

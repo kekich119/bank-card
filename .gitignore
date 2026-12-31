@@ -1,0 +1,15 @@
+# Maven build output
+target/
+
+# Local secrets (application.yml imports mail-secret.properties)
+src/main/resources/mail-secret.properties
+
+# IDE files
+.idea/
+*.iml
+*.ipr
+*.iws
+
+# Logs
+*.log
+logs/
